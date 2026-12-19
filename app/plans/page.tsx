@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { usePlans } from "@/hooks/usePlans";
 import { PlanGrid, type SortBy, type SortOrder } from "@/components/plan/PlanGrid";
 import { PlanSkeletonGrid } from "@/components/plan/PlanSkeleton";
@@ -15,19 +15,55 @@ const SORT_OPTIONS: { value: SortBy; label: string }[] = [
   { value: "interval", label: "Interval" },
 ];
 
+const SORT_VALUES: SortBy[] = ["newest", "price", "interval"];
+const ORDER_VALUES: SortOrder[] = ["asc", "desc"];
+
+function parseSortBy(value: string | null): SortBy {
+  return value && (SORT_VALUES as string[]).includes(value) ? (value as SortBy) : "newest";
+}
+
+function parseSortOrder(value: string | null): SortOrder {
+  return value && (ORDER_VALUES as string[]).includes(value) ? (value as SortOrder) : "desc";
+}
+
+function parsePage(value: string | null): number {
+  if (!value) return 0;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+}
+
 export default function PlansPage() {
   const plans = usePlans();
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const sortBy = (searchParams.get("sort") as SortBy) || "newest";
-  const sortOrder = (searchParams.get("order") as SortOrder) || "desc";
-  const page = parseInt(searchParams.get("page") || "0");
+  const sortBy = parseSortBy(searchParams.get("sort"));
+  const sortOrder = parseSortOrder(searchParams.get("order"));
+  const requestedPage = parsePage(searchParams.get("page"));
 
   const pageSize = 12;
-  const totalPages = plans.data ? Math.ceil(plans.data.length / pageSize) : 0;
 
-  const updateUrl = (updates: { sort?: SortBy; order?: SortOrder; page?: number }) => {
+  const [searchTerm, setSearchTerm] = useState(() => searchParams.get("q") ?? "");
+
+  useEffect(() => {
+    setSearchTerm(searchParams.get("q") ?? "");
+  }, [searchParams]);
+
+  const filteredPlans = useMemo(() => {
+    if (!plans.data) return [];
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return plans.data;
+    return plans.data.filter((plan) => {
+      const name = (plan.name ?? "").toLowerCase();
+      const address = (plan.merchantAddress ?? "").toLowerCase();
+      return name.includes(term) || address.includes(term);
+    });
+  }, [plans.data, searchTerm]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredPlans.length / pageSize));
+  const page = Math.min(requestedPage, totalPages - 1);
+
+  const updateUrl = (updates: { sort?: SortBy; order?: SortOrder; page?: number; q?: string }) => {
     const params = new URLSearchParams(searchParams);
     if (updates.sort !== undefined) {
       params.set("sort", updates.sort);
@@ -35,7 +71,20 @@ export default function PlansPage() {
     }
     if (updates.order !== undefined) params.set("order", updates.order);
     if (updates.page !== undefined) params.set("page", String(updates.page));
+    if (updates.q !== undefined) {
+      if (updates.q) {
+        params.set("q", updates.q);
+      } else {
+        params.delete("q");
+      }
+      params.delete("page");
+    }
     router.push(`?${params.toString()}`);
+  };
+
+  const handleSearchChange = (value: string) => {
+    setSearchTerm(value);
+    updateUrl({ q: value });
   };
 
   return (
@@ -63,9 +112,15 @@ export default function PlansPage() {
                 id="plan-search"
                 type="search"
                 placeholder="Search plans"
+                value={searchTerm}
+                onChange={(e) => handleSearchChange(e.target.value)}
                 className="rounded border border-border bg-surface px-3 py-2 text-sm text-fg focus:outline-none focus:ring-2 focus:ring-brand"
               />
             </div>
+
+            <p aria-live="polite" className="text-sm text-muted">
+              {filteredPlans.length} {filteredPlans.length === 1 ? "plan" : "plans"} found
+            </p>
 
             <div className="flex items-center gap-2">
               <label htmlFor="sort-by" className="text-sm font-medium text-muted">
@@ -100,7 +155,7 @@ export default function PlansPage() {
               </select>
             </div>
 
-            {plans.data.length > pageSize && (
+            {filteredPlans.length > pageSize && (
               <div className="ml-auto flex items-center gap-2">
                 <button
                   onClick={() => updateUrl({ page: Math.max(0, page - 1) })}
@@ -124,21 +179,28 @@ export default function PlansPage() {
           </div>
 
           <PlanGrid
-            plans={plans.data}
+            plans={filteredPlans}
             sortBy={sortBy}
             sortOrder={sortOrder}
             page={page}
             pageSize={pageSize}
             empty={
-              <EmptyState
-                title="No plans yet"
-                description="No merchant has published a plan on this network. Merchants can create one from their dashboard."
-                action={
-                  <Link href="/merchant/plans/new" className="btn-secondary">
-                    Create a plan
-                  </Link>
-                }
-              />
+              searchTerm.trim() ? (
+                <EmptyState
+                  title="No matching plans"
+                  description="No plans match your search. Try a different name or merchant address."
+                />
+              ) : (
+                <EmptyState
+                  title="No plans yet"
+                  description="No merchant has published a plan on this network. Merchants can create one from their dashboard."
+                  action={
+                    <Link href="/merchant/plans/new" className="btn-secondary">
+                      Create a plan
+                    </Link>
+                  }
+                />
+              )
             }
           />
         </>

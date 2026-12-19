@@ -238,6 +238,50 @@ export async function getSubscriptionsByMerchant(network: Network, merchant: str
   return raw.map(decodeSubscription);
 }
 
+/** Default page size for the paged subscription views. */
+export const SUBSCRIPTION_PAGE_SIZE = 50;
+
+/** One page of a subscription history, plus whether more entries follow. */
+export interface SubscriptionPage {
+  items: Subscription[];
+  /** True when the contract returned a full page, so another page may exist. */
+  hasMore: boolean;
+}
+
+export async function getSubscriptionsBySubscriberPage(
+  network: Network,
+  subscriber: string,
+  offset: number,
+  limit: number = SUBSCRIPTION_PAGE_SIZE,
+): Promise<SubscriptionPage> {
+  const raw = await readContract<Raw[]>(
+    network,
+    ids(network).subscription,
+    "get_by_subscriber_page",
+    [arg.address(subscriber), arg.u32(offset), arg.u32(limit)],
+    SUBSCRIPTION_ERRORS,
+  );
+  const items = raw.map(decodeSubscription);
+  return { items, hasMore: items.length >= limit };
+}
+
+export async function getSubscriptionsByMerchantPage(
+  network: Network,
+  merchant: string,
+  offset: number,
+  limit: number = SUBSCRIPTION_PAGE_SIZE,
+): Promise<SubscriptionPage> {
+  const raw = await readContract<Raw[]>(
+    network,
+    ids(network).subscription,
+    "get_by_merchant_page",
+    [arg.address(merchant), arg.u32(offset), arg.u32(limit)],
+    SUBSCRIPTION_ERRORS,
+  );
+  const items = raw.map(decodeSubscription);
+  return { items, hasMore: items.length >= limit };
+}
+
 /** The contract's own answer to "would a charge pass every check right now?" */
 export async function isChargeable(network: Network, id: number): Promise<boolean> {
   return Boolean(

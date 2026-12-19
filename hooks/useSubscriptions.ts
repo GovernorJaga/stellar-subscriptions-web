@@ -1,8 +1,13 @@
 "use client";
 
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAsync } from "@/hooks/useAsync";
 import { useWallet } from "@/hooks/useWallet";
-import { getSubscription, getSubscriptionsByMerchant, getSubscriptionsBySubscriber } from "@/lib/contracts";
+import {
+  getSubscription,
+  getSubscriptionsByMerchantPage,
+  getSubscriptionsBySubscriberPage,
+} from "@/lib/contracts";
 
 /** How long cached subscription data is considered fresh before a revalidation is forced. */
 const SUBSCRIPTIONS_TTL_MS = 30_000;
@@ -43,22 +48,85 @@ export function invalidateSubscriptions(): void {
   SUBSCRIPTIONS_INFLIGHT.clear();
 }
 
+type PageFetcher<T> = (offset: number) => Promise<{ items: T[]; hasMore: boolean }>;
+
+/**
+ * Loads a paged history: the first page goes through the shared cache/in-flight
+ * dedupe, subsequent pages are appended on demand via `loadMore`.
+ */
+function usePagedHistory<T>(key: string | null, fetcher: PageFetcher<T> | null, deps: unknown[]) {
+  const firstPage = useAsync(
+    key && fetcher ? () => fetchOnce(key, () => fetcher(0)) : null,
+    deps,
+    key
+      ? {
+          cacheKey: key,
+          readCache: <R>() => readCache<R>(key),
+          writeCache: <R>(data: R) => writeCache(key, data),
+        }
+      : undefined,
+  );
+
+  const [extraItems, setExtraItems] = useState<T[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const offsetRef = useRef(0);
+  const loadingRef = useRef(false);
+  const generationRef = useRef(0);
+
+  // Reset pagination whenever the first page (or its identity) changes.
+  useEffect(() => {
+    generationRef.current += 1;
+    offsetRef.current = 0;
+    loadingRef.current = false;
+    setExtraItems([]);
+    setLoadingMore(false);
+    const page = firstPage.data as { items: T[]; hasMore: boolean } | null | undefined;
+    if (page) {
+      offsetRef.current = page.items.length;
+      setHasMore(page.hasMore);
+    } else {
+      setHasMore(false);
+    }
+  }, [firstPage.data, key]);
+
+  const loadMore = useCallback(async () => {
+    if (!fetcher || !key || loadingRef.current) return;
+    const page = firstPage.data as { items: T[]; hasMore: boolean } | null | undefined;
+    if (!page || !hasMore) return;
+    loadingRef.current = true;
+    setLoadingMore(true);
+    const generation = generationRef.current;
+    try {
+      const next = await fetcher(offsetRef.current);
+      if (generation !== generationRef.current) return;
+      offsetRef.current += next.items.length;
+      setExtraItems((prev) => [...prev, ...next.items]);
+      setHasMore(next.hasMore && next.items.length > 0);
+    } finally {
+      if (generation === generationRef.current) {
+        loadingRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [fetcher, key, firstPage.data, hasMore]);
+
+  const firstItems = (firstPage.data as { items: T[] } | null | undefined)?.items ?? [];
+  const data = firstPage.data ? [...firstItems, ...extraItems] : firstPage.data;
+
+  return { ...firstPage, data, hasMore, loadingMore, loadMore };
+}
+
 /** Subscriptions owned by `subscriber`; idle without a connected account. */
 export function useSubscriptions(subscriber: string | null) {
   const { network } = useWallet();
   const key = subscriber ? cacheKey("subscriber", network, subscriber) : null;
-  return useAsync(
-    subscriber && key
-      ? () => fetchOnce(key, () => getSubscriptionsBySubscriber(network, subscriber))
+  return usePagedHistory(
+    key,
+    subscriber
+      ? (offset) => getSubscriptionsBySubscriberPage(network, subscriber, offset)
       : null,
     [network, subscriber],
-    key
-      ? {
-          cacheKey: key,
-          readCache: <T>() => readCache<T>(key),
-          writeCache: <T>(data: T) => writeCache(key, data),
-        }
-      : undefined,
   );
 }
 
@@ -66,18 +134,10 @@ export function useSubscriptions(subscriber: string | null) {
 export function useMerchantSubscriptions(merchant: string | null) {
   const { network } = useWallet();
   const key = merchant ? cacheKey("merchant", network, merchant) : null;
-  return useAsync(
-    merchant && key
-      ? () => fetchOnce(key, () => getSubscriptionsByMerchant(network, merchant))
-      : null,
+  return usePagedHistory(
+    key,
+    merchant ? (offset) => getSubscriptionsByMerchantPage(network, merchant, offset) : null,
     [network, merchant],
-    key
-      ? {
-          cacheKey: key,
-          readCache: <T>() => readCache<T>(key),
-          writeCache: <T>(data: T) => writeCache(key, data),
-        }
-      : undefined,
   );
 }
 

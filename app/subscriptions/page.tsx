@@ -112,6 +112,9 @@ function Subscriptions({ address }: { address: string }) {
 
   const activeSubs = subs.data?.filter((sub) => sub.status === SubStatus.Active) ?? [];
   const activeCount = subs.data ? activeSubs.length : undefined;
+  const hasMore = subs.hasMore ?? false;
+  const loadingMore = subs.isLoadingMore ?? false;
+  const loadMore = subs.loadMore;
 
   useEffect(() => {
     document.title = subscriptionsTitle(activeCount);
@@ -163,7 +166,7 @@ function Subscriptions({ address }: { address: string }) {
     router.replace(qs ? `?${qs}` : "?");
   }
 
-  if (subs.error) {
+  if (subs.error && !subs.data) {
     return <ErrorState error={subs.error} title="Couldn't load your subscriptions" onRetry={subs.reload} />;
   }
   if (!subs.data) return <LoadingBlock label="Loading your subscriptions" />;
@@ -291,6 +294,10 @@ function Subscriptions({ address }: { address: string }) {
         </div>
       </div>
 
+      {subs.error && (
+        <ErrorState error={subs.error} title="Couldn't load more subscriptions" onRetry={subs.reload} />
+      )}
+
       {ordered.length === 0 ? (
         <EmptyState
           title={`No ${statusFilter} subscriptions`}
@@ -307,6 +314,16 @@ function Subscriptions({ address }: { address: string }) {
           ))}
         </ul>
       )}
+
+      {hasMore && loadMore && (
+        <div className="flex justify-center">
+          <button type="button" className="btn-secondary" onClick={() => loadMore()} disabled={loadingMore}>
+            {loadingMore ? "Loading more…" : "Load more"}
+          </button>
+        </div>
+      )}
+
+      {loadingMore && <LoadingBlock label="Loading more subscriptions" />}
     </div>
   );
 }
